@@ -8,9 +8,10 @@
 # configured.
 #
 # What the driver test proves is limited: of the file's values only baud
-# (driver default 4800) and epe_quality1 (driver default 4.0) differ from the
-# driver's defaults, so only they are confirmed through the driver's
-# behaviour (the rate it opens the port at, and the covariance of /fix).
+# (driver default 4800), epe_quality1 (driver default 4.0) and epe_quality2
+# (driver default 0.1) differ from the driver's defaults, so only they are
+# confirmed through the driver's behaviour (the rate it opens the port at,
+# and the covariance of /fix for a standalone and an SBAS fix).
 # frame_id 'gps', time_ref_source 'gps' and useRMC False are the driver's
 # defaults too (nmea_navsat_driver 2.0.1), so its output looks the same
 # whether the file set them or not, and port is overridden on the command
@@ -49,7 +50,8 @@ HDOP = 1.01
 
 # The parameter names the driver declares that the file sets. Each has a
 # check in the tests; a new parameter needs one.
-CHECKED = {'port', 'baud', 'frame_id', 'time_ref_source', 'useRMC', 'epe_quality1'}
+CHECKED = {'port', 'baud', 'frame_id', 'time_ref_source', 'useRMC',
+           'epe_quality1', 'epe_quality2'}
 
 
 def parameters():
@@ -96,6 +98,14 @@ def test_a_standalone_fix_has_the_m8s_2_1_m_per_axis():
     assert parameters()['epe_quality1'] == pytest.approx(2.1)
 
 
+def test_an_sbas_fix_has_1_7_m_per_axis():
+    # GGA fix quality 2 (DGPS; the M8 reports an SBAS fix, EGNOS in Europe,
+    # this way). The M8 datasheet gives 2.0 m CEP with SBAS against 2.5 m
+    # without, so 2.1 * 2.0 / 2.5 = 1.68 m (pilsbot_gnss_receiver#2). The
+    # driver's default of 0.1 m would make the EKF trust an SBAS fix to 10 cm.
+    assert parameters()['epe_quality2'] == pytest.approx(1.7)
+
+
 def test_the_one_hz_fix_rate_is_documented():
     assert '1 Hz' in CONFIG.read_text()
 
@@ -112,12 +122,12 @@ def minutes(degrees):
     return whole, (degrees - whole) * 60
 
 
-def m8_epoch(utc):
+def m8_epoch(utc, quality):
     """GGA and VTG for one epoch at Bremen Marktplatz, as an M8 (GN talker) sends them."""
     lat_deg, lat_min = minutes(LATITUDE)
     lon_deg, lon_min = minutes(LONGITUDE)
     gga = (f'GNGGA,{utc},{lat_deg:02d}{lat_min:08.5f},N,{lon_deg:03d}{lon_min:08.5f},E,'
-           f'1,08,{HDOP:.2f},5.0,M,45.0,M,,')
+           f'{quality},08,{HDOP:.2f},5.0,M,45.0,M,,')
     vtg = 'GNVTG,,T,,M,0.000,N,0.000,K,A'
     return nmea(gga) + nmea(vtg)
 
@@ -132,12 +142,14 @@ def driver():
 
 
 @pytest.fixture
-def driver_on_a_pty():
+def driver_on_a_pty(request):
     """
     Run nmea_serial_driver with the file on a pty, feeding it 1 Hz M8 epochs.
 
+    The GGA fix quality is the test's parameter (indirect), 1 by default.
     Yields the driver's process, the pty's path and the driver's output lines.
     """
+    quality = getattr(request, 'param', 1)
     controller, device = pty.openpty()
     tty.setraw(device)
     port = os.ttyname(device)
@@ -157,7 +169,7 @@ def driver_on_a_pty():
         second = 0
         while not stop.is_set():
             try:
-                os.write(controller, m8_epoch(f'1200{second % 60:02d}.00'))
+                os.write(controller, m8_epoch(f'1200{second % 60:02d}.00', quality))
             except OSError:
                 return
             second += 1
@@ -227,6 +239,36 @@ def test_the_driver_runs_with_the_file(driver_on_a_pty):
         assert fix.position_covariance[8] == pytest.approx((4 * HDOP * epe) ** 2)
 
         assert time_references[0].source == parameters()['time_ref_source']
+    finally:
+        node.destroy_node()
+        rclpy.shutdown()
+
+
+@pytest.mark.skipif(driver() is None, reason='nmea_navsat_driver is not installed')
+@pytest.mark.parametrize('driver_on_a_pty', [2], indirect=True)
+def test_an_sbas_fix_gets_epe_quality2(driver_on_a_pty):
+    import rclpy
+    from sensor_msgs.msg import NavSatFix, NavSatStatus
+
+    process, port, output = driver_on_a_pty
+    rclpy.init()
+    node = rclpy.create_node('test_u_blox_config_sbas')
+    try:
+        fixes = []
+        node.create_subscription(NavSatFix, 'fix', fixes.append, 10)
+        deadline = time.monotonic() + 30
+        while not fixes and time.monotonic() < deadline:
+            assert process.poll() is None, 'nmea_serial_driver exited:\n' + ''.join(output)
+            rclpy.spin_once(node, timeout_sec=0.2)
+        assert fixes, 'no /fix within 30 s'
+
+        # GGA fix quality 2 selects epe_quality2: (HDOP * epe)^2 east and north.
+        fix = fixes[0]
+        epe = parameters()['epe_quality2']
+        assert fix.status.status == NavSatStatus.STATUS_SBAS_FIX
+        assert fix.position_covariance_type == NavSatFix.COVARIANCE_TYPE_APPROXIMATED
+        assert fix.position_covariance[0] == pytest.approx((HDOP * epe) ** 2)
+        assert fix.position_covariance[4] == pytest.approx((HDOP * epe) ** 2)
     finally:
         node.destroy_node()
         rclpy.shutdown()
