@@ -17,3 +17,8 @@ nmea_navsat_driver:
     # matches the M8's 2.5 m CEP and the sim relay's GNSS error. The driver's
     # default is 4.0. No GST sentence: that needs receiver configuration.
     epe_quality1: 2.1
+    # The same for an SBAS fix (GGA fix quality 2; EGNOS in Europe, used when
+    # the receiver gets it): the M8's 2.0 m CEP with SBAS against 2.5 m
+    # without, so 2.1 * 2.0 / 2.5 = 1.7 m. The driver's default of 0.1 m would
+    # make the filter trust an SBAS fix to 10 cm.
+    epe_quality2: 1.7

@@ -20,6 +20,10 @@ The driver turns GGA's HDOP into the covariance of `/fix`: (HDOP × epe)² east
 and north, where epe is the estimated position error for the fix quality.
 `epe_quality1: 2.1` (m) is set for a standalone fix (quality 1), matching the
 M8's 2.5 m CEP and the M8-like error the simulation adds to `/fix`; the
-driver's default is 4.0 m. The other qualities keep the driver's defaults. The
+driver's default is 4.0 m. `epe_quality2: 1.7` (m) is set for an SBAS fix
+(quality 2; EGNOS in Europe, used when the receiver gets it): the M8's 2.0 m
+CEP with SBAS against 2.5 m without, scaled from 2.1 m. The driver's default
+of 0.1 m would make localisation trust an SBAS fix to 10 cm. The other
+qualities (RTK, which the M8 doesn't do) keep the driver's defaults. The
 receiver's own error estimate (GST) is not used: it would need receiver
 configuration.
