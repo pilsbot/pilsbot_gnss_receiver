@@ -1,7 +1,24 @@
+# nmea_navsat_driver's nmea_serial_driver for the u-blox M8 USB receiver:
+# plain NMEA, no RTK. The M8 sends one epoch (GGA, VTG, ...) at 1 Hz, its
+# default rate; localisation is designed for metre-level fixes at about 1 Hz.
 nmea_navsat_driver:
   ros__parameters:
+    # The link to the receiver's /dev/ttyACM* device (README).
     port: "/dev/ttyGPS"
-    baud: 9800
+    # The M8's default UART rate; on USB CDC the rate is not used.
+    baud: 9600
+    # pilsbot_description's antenna link, and the frame of /fix in old bags.
     frame_id: "gps"
     time_ref_source: "gps"
+    # The fix from GGA: fix quality and HDOP, turned into a covariance.
     useRMC: False
+    # Estimated position error (m) of a standalone fix (GGA fix quality 1).
+    # The driver's covariance is (HDOP * epe)^2 per horizontal axis; 2.1 m
+    # matches the M8's 2.5 m CEP and the sim relay's GNSS error. The driver's
+    # default is 4.0. No GST sentence: that needs receiver configuration.
+    epe_quality1: 2.1
+    # The same for an SBAS fix (GGA fix quality 2; EGNOS in Europe, used when
+    # the receiver gets it): the M8's 2.0 m CEP with SBAS against 2.5 m
+    # without, so 2.1 * 2.0 / 2.5 = 1.7 m. The driver's default of 0.1 m would
+    # make the filter trust an SBAS fix to 10 cm.
+    epe_quality2: 1.7
